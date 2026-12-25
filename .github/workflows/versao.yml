@@ -1,0 +1,54 @@
+name: Publicar versao
+
+on:
+  release:
+    types: [published, edited]
+
+permissions:
+  contents: write
+
+jobs:
+  versao:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Conferir se o APK esta anexado
+        id: checa
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          ASSETS=$(gh api "repos/${{ github.repository }}/releases/tags/$TAG" --jq '.assets[].name')
+          echo "assets: $ASSETS"
+          if echo "$ASSETS" | grep -qx "dlcanais.apk"; then
+            echo "ok=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=0" >> "$GITHUB_OUTPUT"
+            echo "APK dlcanais.apk nao esta anexado nessa release: versao.json nao foi alterado."
+          fi
+
+      - name: Gravar a versao no versao.json
+        if: steps.checa.outputs.ok == '1'
+        env:
+          TAG: ${{ steps.checa.outputs.tag }}
+        run: |
+          printf '{"versao":"%s"}\n' "$TAG" > versao.json
+          cat versao.json
+
+      - name: Commitar
+        if: steps.checa.outputs.ok == '1'
+        run: |
+          git config user.name "dl-bot"
+          git config user.email "dl-bot@users.noreply.github.com"
+          git add versao.json
+          if git diff --cached --quiet; then
+            echo "sem mudancas"
+          else
+            git commit -m "chore: versao ${{ github.event.release.tag_name }}"
+            git pull --rebase origin main || true
+            git push
+          fi
